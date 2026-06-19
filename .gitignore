@@ -1,0 +1,21 @@
+# Secrets & Config
+.env
+.claude/
+
+# Database files
+data/
+*.db
+
+# Output files
+output/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/

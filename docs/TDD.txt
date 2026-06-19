@@ -1,0 +1,428 @@
+================================================================================
+แผนการพัฒนาแบบ Test-Driven Development (TDD Plan)
+ชื่อโปรเจกต์ : SQL to Excel Export System
+เวอร์ชัน     : 1.0.0
+วันที่        : 2026-06-10
+ผู้จัดทำ     : ทีมพัฒนา Project101
+================================================================================
+
+
+================================================================================
+1. บทนำ TDD (TDD Introduction)
+================================================================================
+
+1.1 แนวทาง Red → Green → Refactor
+---
+TDD (Test-Driven Development) คือแนวทางการพัฒนาซอฟต์แวร์ที่เขียน Test
+ก่อนเขียนโค้ดจริง โดยแบ่งออกเป็น 3 วงจรหลัก:
+
+[RED] เขียน Test ที่ล้มเหลวก่อน
+  - เขียน Test Case ที่อธิบาย behavior ที่ต้องการ
+  - รัน Test แล้วมันต้อง "ล้มเหลว" (Red) เพราะยังไม่มีโค้ด
+  - นี่คือการยืนยันว่า Test ของเราทดสอบสิ่งที่ถูกต้อง
+
+[GREEN] เขียนโค้ดน้อยที่สุดเพื่อให้ Test ผ่าน
+  - เขียนโค้ดเท่าที่จำเป็นเพื่อทำให้ Test ผ่าน (Green) เท่านั้น
+  - ห้ามเขียนโค้ดเกินกว่าที่ Test ต้องการ
+  - ณ จุดนี้โค้ดยังไม่จำเป็นต้องสวยงาม
+
+[REFACTOR] ปรับปรุงโค้ดโดยไม่ทำให้ Test ล้มเหลว
+  - ทำความสะอาดโค้ด (Clean Code)
+  - ลบ Duplication
+  - ปรับโครงสร้างให้อ่านง่ายขึ้น
+  - รัน Test อีกครั้งเพื่อยืนยันว่ายังผ่านอยู่
+
+1.2 ประโยชน์ของ TDD สำหรับโปรเจกต์นี้
+---
+- มั่นใจได้ว่า SQL Query ดึงข้อมูลถูกต้องก่อน deploy จริง
+- ทดสอบการแปลง Excel ได้โดยไม่ต้องใช้ฐานข้อมูลจริง
+- เปลี่ยนจาก SQLite ไป MySQL ได้อย่างมั่นใจ เพราะมี Test คุ้มกัน
+- ป้องกัน Regression เมื่อแก้ไขโค้ดในอนาคต
+
+
+================================================================================
+2. Test Cases ทั้งหมด
+================================================================================
+
+================================================================================
+[UNIT TESTS] — ทดสอบแต่ละ Function แยกกัน ไม่ต้องใช้ DB จริง
+================================================================================
+
+TEST-U-001 : ทดสอบ config โหลด DATABASE_URL สำเร็จ
+---
+ไฟล์ทดสอบ : tests/unit/test_config.py
+หน้าที่    : ตรวจสอบว่า config.py โหลดค่าจาก .env ได้ถูกต้อง
+เงื่อนไข  : มีตัวแปร DATABASE_URL ใน environment
+สิ่งที่คาดหวัง: settings.database_url ต้องไม่เป็น None หรือ string ว่าง
+วิธีทดสอบ : ใช้ os.environ หรือ monkeypatch ของ pytest ใส่ค่าจำลอง
+
+TEST-U-002 : ทดสอบ config raise ValueError เมื่อไม่มี DATABASE_URL
+---
+ไฟล์ทดสอบ : tests/unit/test_config.py
+หน้าที่    : ตรวจสอบว่าระบบหยุดทำงานทันทีเมื่อ config ไม่ครบ
+เงื่อนไข  : ไม่มีตัวแปร DATABASE_URL ใน environment
+สิ่งที่คาดหวัง: ต้อง raise ValueError พร้อม message ที่ชัดเจน
+วิธีทดสอบ : ลบตัวแปรออกจาก environment แล้วตรวจจับ ValueError
+
+TEST-U-003 : ทดสอบ create_engine สร้าง Engine object ได้สำเร็จ
+---
+ไฟล์ทดสอบ : tests/unit/test_database.py
+หน้าที่    : ตรวจสอบว่า database.py สร้าง SQLAlchemy Engine ได้
+เงื่อนไข  : DATABASE_URL เป็น SQLite in-memory (sqlite:///:memory:)
+สิ่งที่คาดหวัง: คืนค่า object ที่มี type เป็น sqlalchemy.engine.Engine
+วิธีทดสอบ : เรียกฟังก์ชัน create_engine แล้วตรวจ type ของผลลัพธ์
+
+TEST-U-004 : ทดสอบ repository.fetch_data คืนค่า DataFrame เมื่อ query ถูกต้อง
+---
+ไฟล์ทดสอบ : tests/unit/test_repository.py
+หน้าที่    : ตรวจสอบว่า fetch_data() คืนค่า pandas DataFrame
+เงื่อนไข  : ใช้ SQLite in-memory พร้อมข้อมูลจำลอง
+สิ่งที่คาดหวัง:
+  - คืนค่าที่มี type เป็น pandas.DataFrame
+  - DataFrame ต้องไม่ว่างเปล่า (len > 0)
+  - Column names ต้องตรงกับที่ SELECT ไว้
+วิธีทดสอบ : สร้างตารางจำลองใน SQLite แล้วเรียก fetch_data()
+
+TEST-U-005 : ทดสอบ repository.fetch_data raise error เมื่อ query ผิด
+---
+ไฟล์ทดสอบ : tests/unit/test_repository.py
+หน้าที่    : ตรวจสอบว่าระบบจัดการ Query Error ได้ถูกต้อง
+เงื่อนไข  : SQL Query อ้างถึงตารางที่ไม่มีอยู่
+สิ่งที่คาดหวัง: ต้อง raise Exception (SQLAlchemy ProgrammingError หรือ Custom Exception)
+วิธีทดสอบ : ส่ง Query ที่ผิดและตรวจจับ Exception
+
+TEST-U-006 : ทดสอบ exporter.export_to_excel สร้างไฟล์ .xlsx ได้
+---
+ไฟล์ทดสอบ : tests/unit/test_exporter.py
+หน้าที่    : ตรวจสอบว่า exporter.py สร้างไฟล์ Excel จาก DataFrame ได้
+เงื่อนไข  : DataFrame จำลองที่มีข้อมูล 3 rows
+สิ่งที่คาดหวัง:
+  - ไฟล์ .xlsx ถูกสร้างในตำแหน่งที่กำหนด
+  - ไฟล์มีขนาด > 0 bytes
+วิธีทดสอบ : สร้าง DataFrame จำลอง → เรียก export → ตรวจสอบว่าไฟล์มีอยู่
+
+TEST-U-007 : ทดสอบ exporter ชื่อไฟล์มีวันที่ปัจจุบัน
+---
+ไฟล์ทดสอบ : tests/unit/test_exporter.py
+หน้าที่    : ตรวจสอบรูปแบบชื่อไฟล์ที่สร้าง
+เงื่อนไข  : DataFrame จำลองและ output directory จำลอง
+สิ่งที่คาดหวัง: ชื่อไฟล์ต้องเป็นรูปแบบ "report_YYYY-MM-DD.xlsx"
+วิธีทดสอบ : ตรวจสอบ string ชื่อไฟล์ที่ฟังก์ชันสร้างขึ้น
+
+TEST-U-008 : ทดสอบ exporter ตรวจสอบ Header Row ถูกต้อง
+---
+ไฟล์ทดสอบ : tests/unit/test_exporter.py
+หน้าที่    : ตรวจสอบว่า Excel Header ตรงกับ Column ของ DataFrame
+เงื่อนไข  : DataFrame ที่มี columns ['id', 'name', 'email']
+สิ่งที่คาดหวัง: อ่านไฟล์ Excel กลับมาแล้ว column names ต้องตรงกัน
+วิธีทดสอบ : export แล้วอ่านไฟล์กลับด้วย pd.read_excel แล้วเปรียบเทียบ columns
+
+TEST-U-009 : ทดสอบ exporter ไม่สร้างไฟล์เมื่อ DataFrame ว่างเปล่า
+---
+ไฟล์ทดสอบ : tests/unit/test_exporter.py
+หน้าที่    : ตรวจสอบว่าระบบไม่สร้างไฟล์เปล่าเมื่อไม่มีข้อมูล
+เงื่อนไข  : DataFrame ที่มี 0 rows
+สิ่งที่คาดหวัง: ไม่มีไฟล์ถูกสร้าง และ raise Warning หรือ Exception
+วิธีทดสอบ : ส่ง empty DataFrame และตรวจสอบว่าไฟล์ไม่ถูกสร้าง
+
+TEST-U-010 : ทดสอบ exporter สร้าง output directory อัตโนมัติหากไม่มี
+---
+ไฟล์ทดสอบ : tests/unit/test_exporter.py
+หน้าที่    : ตรวจสอบว่าระบบสร้าง directory ให้อัตโนมัติ
+เงื่อนไข  : output directory ไม่มีอยู่
+สิ่งที่คาดหวัง: directory ถูกสร้าง และไฟล์ Excel อยู่ใน directory นั้น
+วิธีทดสอบ : ใช้ tmp directory จาก pytest และตรวจสอบการสร้าง directory
+
+
+================================================================================
+[INTEGRATION TESTS] — ทดสอบการทำงานร่วมกันของหลาย Layer
+================================================================================
+
+TEST-I-001 : ทดสอบ pipeline ทั้งหมด ตั้งแต่ DB จนถึงไฟล์ Excel
+---
+ไฟล์ทดสอบ : tests/integration/test_pipeline.py
+หน้าที่    : ทดสอบว่า main() ทำงานครบทุกขั้นตอนได้สำเร็จ
+เงื่อนไข  : SQLite in-memory พร้อมข้อมูลจำลอง
+สิ่งที่คาดหวัง:
+  - ไฟล์ .xlsx ถูกสร้างสำเร็จ
+  - จำนวน rows ในไฟล์ตรงกับข้อมูลใน DB
+  - Column ชื่อถูกต้อง
+วิธีทดสอบ : รัน pipeline จริงกับ SQLite จำลอง แล้วตรวจสอบผลลัพธ์
+
+TEST-I-002 : ทดสอบ pipeline จัดการ DB Connection Error ได้
+---
+ไฟล์ทดสอบ : tests/integration/test_pipeline.py
+หน้าที่    : ตรวจสอบว่าระบบจัดการกรณี DB ไม่พร้อมใช้งาน
+เงื่อนไข  : DATABASE_URL ผิดหรือชี้ไปที่ DB ที่ไม่มีอยู่
+สิ่งที่คาดหวัง:
+  - ระบบไม่ crash โดยไม่มี Error Message
+  - แสดง Error Message ที่เข้าใจได้
+  - ไม่มีไฟล์ .xlsx ถูกสร้าง
+วิธีทดสอบ : ตั้งค่า DATABASE_URL ผิดแล้วตรวจสอบ behavior
+
+TEST-I-003 : ทดสอบข้อมูลใน Excel ตรงกับข้อมูลใน Database
+---
+ไฟล์ทดสอบ : tests/integration/test_pipeline.py
+หน้าที่    : ยืนยัน Data Integrity ว่าข้อมูลไม่เพี้ยนระหว่าง DB และ Excel
+เงื่อนไข  : SQLite มีข้อมูล 5 rows ที่รู้ค่าแน่นอน
+สิ่งที่คาดหวัง: อ่านไฟล์ Excel กลับมาแล้วค่าทุก cell ตรงกับใน DB
+วิธีทดสอบ : เปรียบเทียบ DataFrame จาก DB กับ DataFrame จาก Excel ที่ export
+
+TEST-I-004 : ทดสอบ seed_db.py สร้างข้อมูลใน SQLite ได้ถูกต้อง
+---
+ไฟล์ทดสอบ : tests/integration/test_seed.py
+หน้าที่    : ตรวจสอบว่า seed script สร้างตารางและข้อมูลครบ
+เงื่อนไข  : SQLite database ใหม่ที่ว่างเปล่า
+สิ่งที่คาดหวัง:
+  - ตารางที่กำหนดถูกสร้าง
+  - มีข้อมูลอย่างน้อย 1 row
+วิธีทดสอบ : รัน seed แล้วตรวจสอบด้วย SQL query
+
+
+================================================================================
+[EDGE CASE TESTS] — ทดสอบกรณีพิเศษที่อาจเกิดปัญหา
+================================================================================
+
+TEST-E-001 : ทดสอบ query ที่ได้ผลลัพธ์ 0 rows
+---
+ไฟล์ทดสอบ : tests/unit/test_exporter.py
+หน้าที่    : ตรวจสอบว่าระบบไม่ crash เมื่อไม่มีข้อมูล
+เงื่อนไข  : DataFrame ที่มี 0 rows แต่มี columns
+สิ่งที่คาดหวัง: ระบบแสดง Warning และไม่สร้างไฟล์
+
+TEST-E-002 : ทดสอบข้อมูลจำนวนมาก (10,000+ rows)
+---
+ไฟล์ทดสอบ : tests/integration/test_pipeline.py
+หน้าที่    : ตรวจสอบ Performance กับข้อมูลขนาดใหญ่
+เงื่อนไข  : สร้างข้อมูลจำลอง 10,000 rows ใน SQLite
+สิ่งที่คาดหวัง:
+  - ระบบไม่ timeout (ภายใน 30 วินาที)
+  - ไฟล์ Excel มีข้อมูลครบ 10,000 rows
+  - ไม่มี Memory Error
+วิธีทดสอบ : ใช้ pytest-timeout กำหนด timeout 30 วินาที
+
+TEST-E-003 : ทดสอบชื่อ column ที่มีอักขระพิเศษ
+---
+ไฟล์ทดสอบ : tests/unit/test_exporter.py
+หน้าที่    : ตรวจสอบว่า Excel แสดงชื่อ column พิเศษได้ถูกต้อง
+เงื่อนไข  : DataFrame ที่มี column ชื่อ "ชื่อ-นามสกุล", "email@work", "price(฿)"
+สิ่งที่คาดหวัง: อ่านไฟล์ Excel กลับมาแล้ว column names ยังถูกต้อง
+
+TEST-E-004 : ทดสอบข้อมูลที่มีค่า NULL
+---
+ไฟล์ทดสอบ : tests/unit/test_exporter.py
+หน้าที่    : ตรวจสอบว่า NULL ใน DB แสดงอย่างถูกต้องใน Excel
+เงื่อนไข  : DataFrame ที่มี None/NaN ใน cell บางช่อง
+สิ่งที่คาดหวัง: Excel cell ที่ว่างต้องแสดงเป็นช่องว่าง ไม่ใช่ข้อความ "None"
+
+TEST-E-005 : ทดสอบกรณีไฟล์ Excel ถูกใช้งานอยู่ (File Lock)
+---
+ไฟล์ทดสอบ : tests/unit/test_exporter.py
+หน้าที่    : ตรวจสอบว่าระบบจัดการกรณีไม่มีสิทธิ์เขียนไฟล์
+เงื่อนไข  : output directory ไม่มีสิทธิ์เขียน (permission denied)
+สิ่งที่คาดหวัง: ระบบ raise PermissionError พร้อม message ที่ชัดเจน
+
+
+================================================================================
+3. ลำดับการเขียน Test (Test Implementation Order)
+================================================================================
+
+เหตุผลในการเรียงลำดับ: เริ่มจาก Unit ที่เล็กที่สุดก่อน เพราะ
+- ทดสอบได้เร็ว ไม่ต้องรอ DB
+- หา bug ได้ง่ายกว่า (isolated)
+- Integration test ขึ้นอยู่กับ Unit ที่ทำงานได้แล้ว
+
+ลำดับที่แนะนำ:
+
+1. TEST-U-001, TEST-U-002  →  config.py  (เริ่มจากฐานรากของระบบ)
+2. TEST-U-003               →  database.py (ต้องผ่านก่อนไป repository)
+3. TEST-U-004, TEST-U-005  →  repository.py (logic หลักของการดึงข้อมูล)
+4. TEST-U-006 ถึง TEST-U-010 →  exporter.py (output ของระบบ)
+5. TEST-E-001 ถึง TEST-E-005 →  edge cases ของแต่ละ unit
+6. TEST-I-004               →  seed_db.py (ต้องทำก่อน integration test)
+7. TEST-I-001 ถึง TEST-I-003 →  integration tests (ทดสอบ pipeline ทั้งหมด)
+8. TEST-E-002               →  performance test (ทำสุดท้ายเพราะใช้เวลานาน)
+
+
+================================================================================
+4. Test Environment Setup
+================================================================================
+
+4.1 เครื่องมือที่ต้องใช้
+---
+pytest           : Test Runner หลัก
+pytest-cov       : วัด Test Coverage (ควรได้ >= 70%)
+pytest-timeout   : กำหนด timeout สำหรับ Test ที่อาจใช้เวลานาน
+factory_boy      : สร้างข้อมูล Test Fixtures อัตโนมัติ (optional)
+
+ติดตั้งเพิ่มเติม:
+  pip install pytest pytest-cov pytest-timeout
+
+4.2 การ Setup Mock Database สำหรับ Unit Test
+---
+ใช้ SQLite in-memory แทนการ Mock เพราะ:
+- ไม่ต้องติดตั้งอะไรเพิ่ม (built-in Python)
+- ทดสอบ SQL จริงได้โดยไม่ต้องรัน Server
+- เร็วมาก (อยู่ใน RAM ทั้งหมด)
+
+connection string สำหรับ test: "sqlite:///:memory:"
+
+4.3 การ Setup ผ่าน pytest fixtures (tests/conftest.py)
+---
+สิ่งที่ควรมีใน conftest.py:
+- fixture สำหรับสร้าง in-memory SQLite engine
+- fixture สำหรับสร้างตารางและข้อมูลจำลอง
+- fixture สำหรับสร้าง temporary output directory
+- fixture สำหรับ cleanup หลัง test แต่ละตัว
+
+4.4 โครงสร้าง Test Directory
+---
+tests/
+├── conftest.py              ← shared fixtures
+├── unit/
+│   ├── test_config.py
+│   ├── test_database.py
+│   ├── test_repository.py
+│   └── test_exporter.py
+└── integration/
+    ├── test_pipeline.py
+    └── test_seed.py
+
+4.5 คำสั่งสำหรับรัน Test
+---
+รัน test ทั้งหมด:
+  pytest tests/
+
+รัน test พร้อม coverage report:
+  pytest tests/ --cov=src/my_project --cov-report=term-missing
+
+รัน เฉพาะ unit tests:
+  pytest tests/unit/
+
+รัน เฉพาะ integration tests:
+  pytest tests/integration/
+
+รัน test file เดียว:
+  pytest tests/unit/test_exporter.py
+
+รัน test ชื่อเดียว:
+  pytest tests/unit/test_exporter.py::test_creates_xlsx_file
+
+
+================================================================================
+5. Definition of Done (เงื่อนไขที่ถือว่า Feature สมบูรณ์)
+================================================================================
+
+Feature หนึ่งๆ ถือว่า "เสร็จสมบูรณ์" เมื่อผ่านเงื่อนไขทั้งหมดต่อไปนี้:
+
+[Test]
+  - Test Case ทุกตัวที่เกี่ยวข้องผ่านทั้งหมด (pytest แสดง PASSED ทุกตัว)
+  - Test Coverage ของ feature นั้นอยู่ที่ >= 70%
+  - ไม่มี test ที่ skip หรือ xfail โดยไม่มีเหตุผล
+
+[Code Quality]
+  - โค้ดผ่าน flake8 lint โดยไม่มี error หรือ warning
+  - โค้ดถูก format ด้วย black
+  - ทุก function มี docstring อธิบายหน้าที่
+
+[Security]
+  - ไม่มี credentials หรือ secret hardcode ในโค้ด
+  - ใช้ parameterized query ในทุก DB operation
+
+[Documentation]
+  - อัพเดต SRS.txt หาก requirement เปลี่ยน
+  - อัพเดต TDD.txt หากมี test case ใหม่
+
+[Manual Verification]
+  - รัน python -m my_project.main ได้สำเร็จ
+  - ไฟล์ Excel ที่ได้เปิดได้และข้อมูลถูกต้อง
+  - Log แสดงข้อมูลครบถ้วนและอ่านเข้าใจได้
+
+
+================================================================================
+จบเอกสาร TDD Plan
+เวอร์ชัน 1.0.0 | วันที่ 2026-06-10
+================================================================================
+
+
+================================================================================
+ภาคผนวก B : บันทึกหมายเหตุการ Review (Review Notes / Errata)
+ผู้ review : AI Mentor | วันที่ : 2026-06-16
+สถานะ     : ยังไม่แก้ — รวบรวมไว้สำหรับปรับปรุงเป็นเวอร์ชัน 1.1.0
+================================================================================
+
+** ภาพรวม **
+Test Specification ครบถ้วน มี ID/ไฟล์/เงื่อนไข/สิ่งที่คาดหวัง/วิธีทดสอบ
+Definition of Done ดีเกินมาตรฐาน ด้านล่างคือจุดที่ควรปรับให้สมบูรณ์ 100%
+
+---
+[B-1] ชื่อเอกสาร "TDD" ใช้ไม่ตรงความหมาย
+---
+ปัญหา   : TDD (Test-Driven Development) คือ "วิธีทำงาน" (practice)
+          ไม่ใช่ชื่อเอกสาร เนื้อหาจริงข้างในคือ "Test Plan /
+          Test Specification"
+แนวทางแก้: เปลี่ยนชื่อไฟล์/หัวเอกสารเป็น "TEST_PLAN.txt" หรือ
+          "Test Specification" จะตรงหลักกว่า (section 1 ที่อธิบาย
+          Red-Green-Refactor เก็บไว้เป็น "วิธีการทำงาน" ได้)
+
+---
+[B-2] (สำคัญ) TEST-U-009 ซ้ำกับ TEST-E-001
+---
+ปัญหา   : ทั้งสองทดสอบเรื่องเดียวกันเป๊ะ = "DataFrame ว่าง (0 rows)
+          ต้องไม่สร้างไฟล์ + แจ้ง Warning"
+          - U-009 (บรรทัด 120) ไฟล์ test_exporter.py
+          - E-001 (บรรทัด 186) ไฟล์ test_exporter.py
+          เขียนซ้ำ 2 ที่ ทำให้สับสนและดูแลยาก
+แนวทางแก้: เก็บไว้ตัวเดียว (แนะนำ U-009) แล้วลบ E-001 ออก
+          หรือถ้าจะเก็บ E-001 ให้ทำให้ "ต่าง" จริง เช่น ทดสอบ df ว่าง
+          ที่ "ไม่มี column เลย" เทียบกับ "มี column แต่ 0 rows"
+
+---
+[B-3] (อันตราย) ขาด test ป้องกัน SQL Injection (โยงกับ SRS A-4)
+---
+ปัญหา   : SRS NFR-S-002 บังคับใช้ parameterized query เพื่อกัน
+          SQL Injection แต่ไม่มี test case ใดพิสูจน์เลย
+แนวทางแก้: เพิ่ม test ใหม่ เช่น
+          TEST-U-011 : ทดสอบ fetch_data กับ parameter ที่เป็น
+                       string อันตราย (เช่น "1; DROP TABLE users--")
+                       แล้วยืนยันว่า query ไม่ถูก inject (ข้อมูลไม่หาย /
+                       ถูก treat เป็นค่า ไม่ใช่ SQL)
+หมายเหตุ : ปัจจุบัน repository.fetch_data(engine, query) รับ query
+          เป็น string ตรงๆ ยังไม่รองรับ parameter — ต้อง redesign
+          ให้รับ params ด้วย (โยงกับ design ของ FR-003)
+
+---
+[B-4] ขาด Traceability กลับไปหา SRS
+---
+ปัญหา   : แต่ละ test case ไม่ได้อ้างอิงว่าทดสอบ FR/NFR/UC ข้อไหน
+          เช่น TEST-U-009 จริงๆ คือการพิสูจน์ NFR-R-003 + UC-003
+          แต่ในเอกสารไม่ได้เขียนโยงไว้
+แนวทางแก้: เพิ่มบรรทัด "อ้างอิง SRS :" ในแต่ละ test case เช่น
+          TEST-U-006 -> FR-004
+          TEST-U-007 -> FR-005
+          TEST-U-009 -> NFR-R-003, UC-003
+          (ดู Traceability Matrix ใน SRS errata A-3)
+
+---
+[B-5] ช่องว่าง design : TEST-U-007 ชนกับ signature ปัจจุบัน
+---
+ปัญหา   : U-007 คาดหวังชื่อไฟล์ "report_YYYY-MM-DD.xlsx" ที่ระบบ
+          "สร้างเอง" แต่ปัจจุบัน export_to_excel(df, file_path)
+          รับ path เต็มจากภายนอก = ยังไม่มีใครสร้างชื่อไฟล์ตามวันที่
+แนวทางแก้: ตัดสินใจ design ก่อนเขียน U-007 — เลือกทางใดทางหนึ่ง:
+          (ก) เพิ่มฟังก์ชันแยก build_filename() -> "report_<date>.xlsx"
+              แล้ว main.py เป็นคนประกอบ path
+          (ข) เปลี่ยน export_to_excel ให้รับ output_dir แล้วสร้าง
+              ชื่อไฟล์เองข้างใน
+          *ทางเลือก (ก) ตรงหลัก Single Responsibility มากกว่า*
+
+---
+[B-6] ตัวอย่างคำสั่งผิด (บรรทัด 309)
+---
+ปัญหา   : ตัวอย่าง "pytest ...::test_creates_xlsx_file" อ้างชื่อ test
+          ที่ไม่มีจริง (ชื่อจริงคือ test_export_to_excel_creates_file)
+แนวทางแก้: แก้ชื่อ test ในตัวอย่างให้ตรงกับของจริง
+
+================================================================================
+จบภาคผนวก B
+================================================================================
