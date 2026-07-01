@@ -1,0 +1,428 @@
+================================================================================
+เอกสารข้อกำหนดการออกแบบซอฟต์แวร์ (Software Design Specification)
+ชื่อโปรเจกต์ : SQL to Excel Export System
+เวอร์ชัน     : 1.1.0
+วันที่        : 2026-06-19
+ผู้จัดทำ     : ทีมพัฒนา Project101
+อ้างอิงมาตรฐาน : IEEE 1016 (Software Design Descriptions)
+================================================================================
+
+หมายเหตุการอ่านเอกสาร:
+  เอกสารนี้ตอบคำถาม "ระบบถูกสร้างอย่างไร (HOW)" ซึ่งเป็นคนละบทบาทกับ SRS.txt
+  ที่ตอบ "ระบบต้องทำอะไร (WHAT)" — ทุก design decision ในเอกสารนี้สืบย้อนกลับไป
+  หา Requirement (FR/NFR/UC) ใน SRS.txt ได้เสมอ (ดู section 6 Traceability Matrix)
+
+  เครื่องหมายสถานะที่ใช้ในเอกสาร:
+    [BUILT]   = ออกแบบและ implement แล้ว มี test คุ้ม
+    [PLANNED] = SRS กำหนดไว้แต่ยังไม่ implement — ออกแบบล่วงหน้าไว้เป็น roadmap
+
+
+================================================================================
+1. บทนำ (Introduction)
+================================================================================
+
+1.1 วัตถุประสงค์ของเอกสาร
+---
+เอกสารนี้อธิบายการออกแบบภายในของระบบ SQL to Excel Export System เพื่อเป็น
+สะพานเชื่อมระหว่างเอกสารความต้องการ (SRS.txt) กับโค้ดจริงในโฟลเดอร์
+src/my_project/ โดยมีเป้าหมายให้นักพัฒนาคนใหม่เข้าใจว่า "ทำไม" ระบบจึงถูก
+แบ่งโครงสร้างแบบนี้ และ "อย่างไร" แต่ละส่วนทำงานร่วมกัน
+
+1.2 ขอบเขตของเอกสาร
+---
+ครอบคลุม : สถาปัตยกรรม, การออกแบบข้อมูล, การออกแบบราย component, กลยุทธ์
+           Error Handling / Logging / Security ของระบบเวอร์ชัน 1.0
+ไม่ครอบคลุม : รายละเอียด implementation ระดับบรรทัด (อ่านจากโค้ดโดยตรง) และ
+             การออกแบบ Web Interface เวอร์ชัน 2.0 (ระบุไว้แบบ Informative
+             ใน section 7 เท่านั้น)
+
+1.3 ความสัมพันธ์กับเอกสารอื่น
+---
+  SRS.txt   (WHAT) ──→ DESIGN.txt (HOW) ──→ โค้ด ──→ TDD.txt (พิสูจน์ว่าตรง WHAT)
+
+  - SRS.txt  : ที่มาของ Requirement ทุกข้อ (FR-xxx, NFR-x-xxx, UC-xxx)
+  - DESIGN.txt: เอกสารฉบับนี้ — แปลง Requirement เป็น design
+  - TDD.txt  : Test Plan ที่ยืนยันว่า design ทำงานตรงตาม Requirement
+
+1.4 คำนิยามและคำย่อ
+---
+Layer       : ชั้นของระบบที่รับผิดชอบหน้าที่เดียว (ดู SRP ใน NFR-M-001)
+DTO         : Data Transfer Object — โครงสร้างข้อมูลที่ส่งผ่านระหว่าง Layer
+              (ในระบบนี้คือ pandas DataFrame)
+Orchestrator: ตัวประสานงานที่เรียก Layer ต่างๆ ตามลำดับ (main.py)
+Guard Clause: การ return/raise ออกจากฟังก์ชันแต่เนิ่นๆ เมื่อเงื่อนไขไม่ผ่าน
+Engine      : SQLAlchemy Engine — ตัวกลางจัดการการเชื่อมต่อฐานข้อมูล
+
+
+================================================================================
+2. การออกแบบสถาปัตยกรรม (Architectural Design)
+================================================================================
+
+2.1 รูปแบบสถาปัตยกรรม : Layered Architecture
+---
+ระบบเลือกใช้ Layered Architecture แบ่งเป็น 4 ชั้น + 1 orchestrator เหตุผล:
+
+  - แต่ละไฟล์มีหน้าที่รับผิดชอบเดียว (NFR-M-001 Single Responsibility)
+  - ทดสอบแยกทีละชั้นได้โดยไม่ต้องพึ่ง DB จริง (รองรับแผน TDD)
+  - เปลี่ยน technology บางชั้นได้โดยไม่กระทบชั้นอื่น เช่น เปลี่ยน SQLite →
+    MySQL กระทบแค่ค่า DATABASE_URL ไม่ต้องแก้ repository/exporter
+
+หลักการที่ยึด:
+  (1) Dependency ไหลทางเดียว — ชั้นบนเรียกชั้นล่าง ชั้นล่างไม่รู้จักชั้นบน
+  (2) ส่งข้อมูลข้ามชั้นด้วย DataFrame เพียงชนิดเดียว (ลด coupling)
+  (3) ค่า config ทั้งหมดเข้าระบบทางจุดเดียว (config.py) เท่านั้น
+
+2.2 แผนภาพการไหลของข้อมูล (Data Flow Diagram)
+---
+        ไฟล์ .env
+           |
+           v
+   [1] config.py ── Settings(database_url, output_dir, log_level)
+           |
+           v
+   [2] database.py ── get_engine(url) ──→ SQLAlchemy Engine
+           |
+           v
+   [3] repository.py ── fetch_data(engine, query) ──→ pandas DataFrame
+           |
+           v
+   [4] exporter.py ── export_to_excel(df, path) ──→ ไฟล์ .xlsx
+           |
+           v
+       output/report_YYYY-MM-DD.xlsx
+
+   main.py = ผู้ควบคุมลำดับ [1]→[2]→[3]→[4] และจัดการ error ภาพรวม
+
+2.3 ความรับผิดชอบของแต่ละชั้น (สรุป)
+---
+  ชั้น          ไฟล์            Input              Output
+  -----------   -------------   ----------------   --------------------
+  Config        config.py       .env               Settings object
+  Infrastructure database.py    database_url       Engine
+  Repository    repository.py   engine + query     DataFrame
+  Export        exporter.py     DataFrame + path    ไฟล์ .xlsx
+  Orchestrator  main.py         (เรียกทุกชั้น)      ผลลัพธ์ + log
+  Dev Utility   seed_db.py      sqlite url         ตาราง + ข้อมูลตัวอย่าง
+
+
+================================================================================
+3. การออกแบบข้อมูล (Data Design)
+================================================================================
+(เติมช่องว่างตาม SRS Errata A-5 ที่ระบุว่า "ขาด Data Dictionary")
+
+3.1 Data Dictionary — ตาราง users
+---
+ตารางหลักที่ระบบดึงข้อมูลไป export (อ้างอิงจาก seed_db.py)
+
+  Column   ชนิด           ข้อจำกัด              ความหมาย
+  ------   ------------   ------------------   ----------------------------
+  id       INTEGER        PRIMARY KEY          รหัสผู้ใช้ (unique)
+  name     VARCHAR(100)   NOT NULL             ชื่อผู้ใช้
+  email    VARCHAR(100)   NOT NULL, UNIQUE     อีเมล (ห้ามซ้ำ)
+
+หมายเหตุ : เวอร์ชัน 1.0 query ที่ใช้คือ "SELECT * FROM users" (fix ไว้ใน
+           repository ตาม Constraint C-006) ผู้ใช้ยังไม่ส่ง query เอง
+
+3.2 โครงสร้างข้อมูลตัวกลางระหว่างชั้น (Inter-Layer DTO)
+---
+ทุกชั้นส่งข้อมูลต่อกันด้วย pandas DataFrame ชนิดเดียว เหตุผล:
+  - เป็นโครงสร้างตารางที่ทั้ง SQL result และ Excel ใช้ร่วมกันได้พอดี
+  - pandas แปลง DataFrame → .xlsx ได้ในบรรทัดเดียว (df.to_excel)
+  - ทดสอบง่าย: สร้าง DataFrame จำลองในเทสต์ได้โดยไม่ต้องมี DB
+
+3.3 การจัดการค่า NULL
+---
+[PLANNED — TEST-E-004] ค่า NULL/NaN จาก DB ต้องแสดงเป็น cell ว่างใน Excel
+ไม่ใช่ข้อความ "None" — เป็นพฤติกรรม default ของ pandas.to_excel อยู่แล้ว
+แต่ต้องมี test ยืนยัน (ดู TDD TEST-E-004)
+
+
+================================================================================
+4. การออกแบบราย Component (Component Design)
+================================================================================
+
+4.1 config.py — Configuration Layer   [BUILT]
+---
+หน้าที่   : โหลดและ validate ค่า config จาก .env (FR-001)
+โครงสร้าง : class Settings
+  - load_dotenv() อ่านไฟล์ .env เข้า environment
+  - อ่าน DATABASE_URL, OUTPUT_DIR, LOG_LEVEL (LOG_LEVEL default = "INFO")
+  - Guard: ถ้าไม่มี DATABASE_URL → raise ValueError ทันที (fail-fast)
+Design rationale :
+  - ใช้ fail-fast เพราะถ้า config ผิด ปล่อยให้ระบบรันต่อจะ error ที่ชั้นลึก
+    กว่าและ debug ยากกว่า — หยุดที่จุดแรกสุดดีกว่า (รองรับ UC ทั้งหมด)
+ความเสี่ยงที่ยังเปิดอยู่ :
+  - [PLANNED] ยังไม่ validate OUTPUT_DIR (ปัจจุบันตรวจแค่ DATABASE_URL)
+    ตาม FR-001 ควร validate ค่าที่จำเป็นให้ครบ
+  - [PLANNED] เพิ่ม allowed_tables : list[str] เก็บรายการตารางที่อนุญาต
+    ใช้เป็น whitelist สำหรับ FR-008, NFR-S-005
+
+4.2 database.py — Infrastructure Layer   [BUILT]
+---
+หน้าที่   : สร้าง SQLAlchemy Engine จาก database_url (FR-002)
+โครงสร้าง : get_engine(database_url) -> Engine
+  - เรียก sqlalchemy.create_engine(database_url) ตรงๆ
+Design rationale :
+  - แยกการสร้าง Engine ออกมาเป็นฟังก์ชันเดียว เพื่อให้ repository/test
+    เรียกใช้ร่วมกันได้ และเปลี่ยน DB backend ที่จุดเดียว
+ความเสี่ยงที่ยังเปิดอยู่ :
+  - [PLANNED] FR-002 ระบุให้ "ทดสอบการเชื่อมต่อสำเร็จก่อนดึงข้อมูล" แต่
+    create_engine ของ SQLAlchemy เป็น lazy (ยังไม่ต่อจริงจนกว่าจะ connect)
+    → การจับ OperationalError จะเกิดตอน main เรียก fetch_data (ดู 5.1)
+  - [PLANNED] NFR-P-002 ระบุ Connection Pool — ปัจจุบันใช้ค่า default ของ
+    SQLAlchemy ซึ่งมี pool ให้อยู่แล้วสำหรับ MySQL หากต้องจูนค่อยระบุภายหลัง
+
+4.3 repository.py — Repository Layer   [BUILT + PLANNED]
+---
+หน้าที่   : execute SQL query แล้วคืน DataFrame (FR-003)
+โครงสร้างปัจจุบัน [BUILT] :
+  fetch_data(engine, query) -> DataFrame
+  - เปิด connection ด้วย context manager (with engine.connect())
+  - เรียก pd.read_sql_query(query, conn) คืน DataFrame
+  - query ผิด/ตารางไม่มี → SQLAlchemy raise Exception ขึ้นไปเอง (FR-006)
+
+โครงสร้างเป้าหมาย [PLANNED — รองรับ NFR-S-002 / Errata A-4, B-3] :
+  fetch_data(engine, query, params=None) -> DataFrame
+  เหตุผลที่ต้อง redesign :
+    - NFR-S-002 บังคับใช้ parameterized query ป้องกัน SQL Injection
+    - signature ปัจจุบันรับ query เป็น string ตรงๆ ไม่มีช่องส่ง parameter
+  แนวทาง design (pseudocode) :
+    1. ห่อ query string ด้วย sqlalchemy.text() เพื่อให้ bind parameter ได้
+    2. ส่ง params (dict) เข้า read_sql_query ผ่านอาร์กิวเมนต์ params
+    3. ค่าจากผู้ใช้จะถูก treat เป็น "ค่า" ไม่ใช่ SQL — กัน injection
+  *เวอร์ชัน 1.0 query ถูก fix ใน repository (C-006) ความเสี่ยง injection จึง
+   ยังต่ำ แต่ design ต้องพร้อมรับ Dynamic Query ในเวอร์ชันถัดไป
+
+4.4 exporter.py — Export Layer   [BUILT]
+---
+หน้าที่   : แปลง DataFrame เป็นไฟล์ .xlsx + ตั้งชื่อไฟล์ (FR-004, FR-005)
+โครงสร้าง :
+  export_to_excel(df, file_path) -> None
+    - Guard Clause: ถ้า df.empty → log warning + return (ไม่สร้างไฟล์เปล่า)
+      รองรับ NFR-R-003 / UC-003
+    - สร้าง output directory อัตโนมัติด้วย mkdir(parents, exist_ok)
+      รองรับ NFR-R-002
+    - df.to_excel(file_path, index=False) — header = ชื่อ column ของ df
+  build_filename() -> "report_YYYY-MM-DD.xlsx"
+    - สร้างชื่อไฟล์จากวันที่ปัจจุบัน (FR-005)
+Design rationale (อ้างอิง Errata B-5 ทางเลือก ก) :
+  - แยก build_filename() ออกจาก export_to_excel() โดยตั้งใจ เพื่อให้แต่ละ
+    ฟังก์ชันมีหน้าที่เดียว (SRP): ฟังก์ชันหนึ่ง "สร้างชื่อ" อีกฟังก์ชัน
+    "เขียนไฟล์" — main.py เป็นคนประกอบ path = OUTPUT_DIR / build_filename()
+  - การวาง empty-check เป็น Guard Clause ด้านบนสุด ทำให้ happy path อ่านง่าย
+
+4.5 main.py — Orchestrator   [BUILT + PLANNED]
+---
+หน้าที่   : เรียกทุกชั้นตามลำดับ + จัดการ error ภาพรวม (FR-006)
+ลำดับการทำงานปัจจุบัน [BUILT] :
+  1. settings = Settings()
+  2. engine   = get_engine(settings.database_url)
+  3. df       = fetch_data(engine, "SELECT * FROM users")
+  4. path     = Path(settings.output_dir) / build_filename()
+  5. export_to_excel(df, path)
+
+ลำดับการทำงานเป้าหมาย v1.1 [PLANNED — FR-008, FR-009, UC-005] :
+  1. settings = Settings()
+  2. table    = cli.ask_table(settings.allowed_tables)
+     cli.show_status(1, 3, "กำลังเชื่อมต่อฐานข้อมูล")
+  3. engine   = get_engine(settings.database_url)
+     cli.show_status(2, 3, "กำลังดึงข้อมูล")
+  4. df       = fetch_data(engine, f"SELECT * FROM {table}")
+     cli.show_status(3, 3, "กำลัง export เป็น Excel")
+  5. path     = Path(settings.output_dir) / build_filename()
+  6. export_to_excel(df, path)
+  7. cli.show_result(len(df), path)
+
+Error Handling เป้าหมาย [PLANNED — FR-006, UC-002] :
+  ปัจจุบัน main ยังไม่มี try/except — ถ้าชั้นใดพังจะ crash เป็น traceback ดิบ
+  ดูกลยุทธ์การออกแบบใน section 5.1
+
+4.7 cli.py — CLI View Layer   [PLANNED]
+---
+หน้าที่   : โต้ตอบกับผู้ใช้ผ่าน command-line (FR-008, UC-005)
+           รับ input + แสดงผล — ไม่มี business logic ในตัวเอง
+โครงสร้าง :
+  ask_table(allowed_tables: list) -> str
+    - แสดงหัวข้อ "=== SQL to Excel Export System ==="
+    - แสดงเมนูหมายเลข: "1) users  2) orders ..."
+    - รับ input จาก user
+    - validate: อยู่ในรายการไหม? ถ้าไม่ → แจ้งและถามใหม่ (loop)
+    - คืนชื่อตารางที่ validated แล้ว
+
+  show_status(step: int, total: int, message: str) -> None
+    - พิมพ์ "[step/total] message..."
+    - main.py เรียกก่อนแต่ละ layer ทำงาน (3 ขั้น)
+
+  show_result(row_count: int, file_path: Path) -> None
+    - แสดง "✅ สำเร็จ! export X rows → output/report_YYYY-MM-DD.xlsx"
+
+Design rationale :
+  - แยก View ออกจาก main เพื่อให้เปลี่ยนเป็น Web View ได้โดยไม่แตะ
+    main/repository (รองรับ SRS section 7 — Web MVC v2.0)
+  - cli ไม่รู้จัก engine/DataFrame — รับ/ส่งแค่ string และ int (ลด coupling)
+  - ใช้ whitelist (allowed_tables) แทน parameterized เพราะ SQL ไม่รองรับ
+    bind parameter สำหรับ identifier (NFR-S-005)
+
+4.6 seed_db.py — Dev Utility   [BUILT]
+---
+หน้าที่   : สร้างตาราง users + ข้อมูลตัวอย่างใน SQLite (FR-007, UC-004)
+โครงสร้าง :
+  - สร้าง engine จาก Settings เดียวกับระบบจริง
+  - CREATE TABLE IF NOT EXISTS users (...)
+  - INSERT ข้อมูลตัวอย่าง 3 rows ด้วย parameterized query (:id, :name, :email)
+  - conn.commit()
+Design rationale :
+  - ใช้ parameterized insert เป็นตัวอย่างที่ดีของ NFR-S-002 อยู่แล้ว
+  - แยกเป็น script ต่างหาก ไม่ปนกับ production flow (รันเฉพาะตอน dev)
+
+
+================================================================================
+5. การออกแบบเชิงข้ามชั้น (Cross-Cutting Design)
+================================================================================
+
+5.1 กลยุทธ์การจัดการ Error (Error Handling Strategy)   [PLANNED]
+---
+อ้างอิง : FR-006, UC-002, UC-003, NFR-R-001
+หลักการ : "จับ error ที่ชั้นที่จัดการได้ดีที่สุด แล้วสื่อสารให้เข้าใจได้"
+
+  จุดเกิด error            ชั้นที่จับ      พฤติกรรมที่ออกแบบ
+  ---------------------    -----------    --------------------------------
+  config ไม่ครบ            config.py      raise ValueError (fail-fast) แล้ว
+                                          main จับมาแสดงข้อความไทย
+  DB ต่อไม่ได้ (UC-002)    main.py        จับ OperationalError → log ERROR
+                                          (อังกฤษ) + แสดงข้อความไทยให้ user
+                                          + ออกด้วย exit code != 0
+  query ผิด                main.py        จับ Exception → log + ข้อความไทย
+  DataFrame ว่าง (UC-003)  exporter.py    log WARNING + ไม่สร้างไฟล์ [BUILT]
+  เขียนไฟล์ไม่ได้          main.py        จับ PermissionError → ข้อความไทย
+
+แนวทาง design (pseudocode ของ main.py เป้าหมาย) :
+  try:
+      settings = Settings()
+      engine   = get_engine(...)
+      df       = fetch_data(...)
+      export_to_excel(df, path)
+      log.info("สำเร็จ: <rows> rows -> <filename>")   # NFR-L-003
+  except OperationalError:
+      log.error("DB connection failed: ...")          # log = อังกฤษ
+      print("ไม่สามารถเชื่อมต่อฐานข้อมูลได้ ...")       # user = ไทย
+      exit(1)
+  except (ValueError, PermissionError, ...) as e:
+      จัดการแยกตามชนิด แล้ว exit ด้วย code ที่เหมาะสม
+
+หมายเหตุภาษา (ตาม design decision ของทีม) :
+  - ข้อความถึง user = ภาษาไทย (กลุ่มเป้าหมาย non-technical)
+  - ข้อความใน log  = ภาษาอังกฤษ (debug ง่าย, ตรงกับ ecosystem)
+
+5.2 กลยุทธ์การ Logging (Logging Strategy)   [PLANNED]
+---
+อ้างอิง : NFR-L-001, NFR-L-002, NFR-L-003
+สถานะปัจจุบัน : exporter.py สร้าง logger ไว้แล้ว แต่ยังไม่มีใคร "config"
+               ระบบ logging กลาง (level, format, handler)
+
+แนวทาง design :
+  - ตั้งค่า logging กลางที่จุดเริ่มของ main() ครั้งเดียว (logging.basicConfig)
+  - อ่าน level จาก settings.log_level เพื่อให้ปรับได้จาก .env โดยไม่แก้โค้ด
+    (NFR-L-002)
+  - จุดที่ต้อง log (NFR-L-001) : เชื่อม DB, ดึงข้อมูล (พร้อมจำนวน rows),
+    export ไฟล์ (พร้อมชื่อไฟล์) — ครอบ NFR-L-003
+  - ห้าม log ค่า sensitive เช่น password ใน DATABASE_URL (NFR-S-004)
+
+5.3 การออกแบบด้านความปลอดภัย (Security Design)
+---
+อ้างอิง : NFR-S-001..004
+  NFR-S-001 [BUILT]   : ไม่ hardcode secret — ทุกค่าผ่าน .env เข้า config.py
+  NFR-S-002 [PLANNED] : parameterized query — seed_db ทำแล้ว, repository
+                        ต้อง redesign รับ params (ดู 4.3)
+  NFR-S-003 [BUILT]   : .env อยู่ใน .gitignore (มี .env.example เป็นแม่แบบ)
+  NFR-S-004 [PLANNED] : ต้องมั่นใจว่า log ไม่ leak password ใน connection URL
+  NFR-S-005 [PLANNED] : whitelist ชื่อตาราง — ชื่อตาราง (identifier) ไม่สามารถ
+                        ใช้ parameterized query ได้ → ใช้ whitelist ใน
+                        allowed_tables แทน (FR-008, C-006 v1.1)
+
+
+================================================================================
+6. Traceability Matrix (เติมช่องว่างตาม SRS Errata A-3 / TDD Errata B-4)
+================================================================================
+ตารางเชื่อม Requirement <-> Component <-> Test เพื่อพิสูจน์ว่าทุก requirement
+มี design รองรับและมี test คุ้ม
+
+  Requirement   Use Case   Component (design)        Test Case        สถานะ
+  -----------   --------   -----------------------   --------------   -------
+  FR-001        UC-001     config.py (4.1)           TEST-U-001/002   BUILT
+  FR-002        UC-001/002 database.py (4.2)         TEST-U-003       BUILT
+  FR-003        UC-001     repository.py (4.3)       TEST-U-004/005   BUILT
+  FR-004        UC-001     exporter.export (4.4)     TEST-U-006/008   BUILT
+  FR-005        UC-001     exporter.build_filename   TEST-U-007       BUILT
+  FR-006        UC-002/003 main.py (5.1)             TEST-I-002       PLANNED
+  FR-007        UC-004     seed_db.py (4.6)          TEST-I-004       PLANNED
+  NFR-R-002     UC-001     exporter mkdir (4.4)      TEST-U-010       BUILT
+  NFR-R-003     UC-003     exporter guard (4.4)      TEST-U-009/E-001 BUILT
+  NFR-S-002     -          repository params (4.3)   TEST-U-011       PLANNED
+  NFR-L-001..3  UC-001     logging (5.2)             (ยังไม่มี test)  PLANNED
+  NFR-P-001     -          pipeline                  TEST-E-002       PLANNED
+  FR-008        UC-005     cli.ask_table (4.7)       TEST-U-012       PLANNED
+  FR-009        UC-005     main+repository (4.5/4.3) TEST-U-013       PLANNED
+  NFR-S-005     -          config.allowed_tables(4.1) TEST-U-014      PLANNED
+
+หมายเหตุ : แถวที่ขึ้น PLANNED คือ design ที่ออกแบบไว้แล้วในเอกสารนี้แต่ยัง
+           ไม่ implement/test — ใช้เป็น roadmap การพัฒนาเวอร์ชันถัดไป
+
+
+================================================================================
+7. การออกแบบในอนาคต (Future Design) — Informative เท่านั้น
+================================================================================
+สถานะ : ยังไม่ implement ใน v1.0 — สอดคล้องกับ SRS section 7
+         เนื้อหาส่วนนี้เป็น "อ้างอิงเชิงข้อมูล" ไม่ใช่ข้อบังคับของ v1.0
+
+7.1 แนวคิด : เพิ่มชั้น Web (MVC) ครอบ Layered เดิม
+---
+หลักการสำคัญ : "ไม่แก้ Layer เดิม แต่ห่อหุ้มด้วย Web layer"
+  config/database/repository/exporter ที่ออกแบบใน section 4 ถูก reuse ได้
+  ทั้งหมด — Web layer เป็นเพียง wrapper
+
+  [Browser] --(กดปุ่ม Export)--> [Controller] --> business logic เดิม
+                                       |
+                          repository -> database (เดิม)
+                                       |
+                          exporter -> สร้าง .xlsx
+                                       |
+                                  [View] ส่งไฟล์ให้ download
+
+7.2 ผลกระทบต่อ design เดิม (สิ่งที่ต้องเตรียม)
+---
+  - exporter : v1.0 เซฟไฟล์ลง output/ แต่ Web ต้อง stream ไฟล์กลับ browser
+               → อาจต้องเพิ่มทางเลือกให้ export คืน bytes แทนการเขียน disk
+  - config   : อาจต้องเพิ่มค่า config สำหรับ web server (host, port)
+  - security : SRS FS-001 ระบุว่า "ควรมี" Authentication ก่อน Export
+
+7.3 ประเด็น design ที่ยังไม่สรุป (อ้างอิง SRS FS-001..003)
+---
+  FS-001 : Authentication ก่อน export — ทีมเห็นพ้องว่าควรมี ยังไม่ลงรายละเอียด
+  FS-002 : การจัดเก็บ/ส่งไฟล์ — local file vs streaming response
+  FS-003 : Web Framework — คาดว่า FastAPI หรือ Flask (reuse โค้ด Python เดิม)
+
+
+================================================================================
+8. สรุป design decision สำคัญ (Decision Log)
+================================================================================
+  D-01 : ใช้ Layered Architecture 4 ชั้น        เหตุผล: SRP + ทดสอบแยกชั้นได้
+  D-02 : ส่งข้อมูลข้ามชั้นด้วย DataFrame อย่างเดียว เหตุผล: ลด coupling, แปลง
+                                                        Excel ง่าย
+  D-03 : fail-fast ที่ config เมื่อค่าไม่ครบ      เหตุผล: debug ง่ายกว่า error
+                                                        ที่ชั้นลึก
+  D-04 : แยก build_filename ออกจาก export        เหตุผล: SRP (Errata B-5 ก)
+  D-05 : empty DataFrame -> guard clause ไม่สร้างไฟล์ เหตุผล: NFR-R-003
+  D-06 : [PLANNED] redesign fetch_data รับ params  เหตุผล: NFR-S-002 กัน
+                                                        SQL Injection
+  D-07 : ข้อความ user = ไทย / log = อังกฤษ        เหตุผล: กลุ่มเป้าหมาย
+                                                        non-technical + debug ง่าย
+  D-08 : whitelist แทน parameterized query         เหตุผล: SQL ไม่รองรับ bind
+         สำหรับชื่อตาราง                                    parameter สำหรับ
+                                                        identifier (NFR-S-005)
+
+
+================================================================================
+จบเอกสาร SDS
+เวอร์ชัน 1.1.0 | วันที่ 2026-06-19
+================================================================================
