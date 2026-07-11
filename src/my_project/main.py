@@ -6,17 +6,25 @@ from my_project.cli import ask_table, show_result, ask_save_path
 from alive_progress import alive_bar
 
 def main():
-    settings = Settings()
-    table = ask_table(settings.allowed_tables)
-    file_path = ask_save_path()
-    with alive_bar(3, title="SQL > Excel") as bar:
-        engine = get_engine(settings.database_url)
-        bar()
-        df = fetch_data(engine, f"SELECT * FROM {table}")
-        bar()
-        export_to_excel(df, file_path)
-        bar()
-    show_result(len(df), file_path)    
+    try:
+        settings = Settings()
+    except ValueError as e:
+        print(f"ตั้งค่าผิดพลาด: {e}")
+        return
+
+    try:
+        table = ask_table(settings.allowed_tables)
+        file_path = ask_save_path()
+        with alive_bar(3, title="SQL > Excel") as bar:
+            engine = get_engine(settings.database_url)
+            bar()
+            df = fetch_data(engine, f"SELECT * FROM {table}")
+            bar()
+            export_to_excel(df, file_path)
+            bar()
+        show_result(len(df), file_path)
+    except Exception as e:
+        print(f"เกิดข้อผิดพลาด: {e}")    
 
 
 if __name__ == "__main__":

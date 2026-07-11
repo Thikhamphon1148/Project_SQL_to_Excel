@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SQL to Excel Exporter</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}">
+</head>
+<body>
+    <div class="page">
+        <div class="container">
+
+            <div class="card">
+                <div class="card-header">
+                    <div class="brand">
+                        <div class="brand-icon">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                                <rect x="3" y="4" width="18" height="16" rx="2" stroke="#fff" stroke-width="1.6"></rect>
+                                <path d="M3 9h18M9 4v16" stroke="#fff" stroke-width="1.6"></path>
+                            </svg>
+                        </div>
+                        <div>
+                            <div class="brand-title">SQL to Excel Export</div>
+                            <div class="brand-subtitle">เครื่องมือส่งออกข้อมูลภายในองค์กร</div>
+                        </div>
+                    </div>
+                    <div class="controls">
+                        <div class="select-wrap">
+                            <select id="table-select" class="table-select">
+                                {% for table in allowed_tables %}
+                                <option value="{{ table }}">{{ table }}</option>
+                                {% endfor %}
+                            </select>
+                            <svg class="select-caret" width="13" height="13" viewBox="0 0 24 24" fill="none">
+                                <path d="M6 9l6 6 6-6" stroke="#6b7688" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+                            </svg>
+                        </div>
+                        <button id="export-btn" class="export-btn" type="button">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+                                <path d="M12 3v13m0 0l-4-4m4 4l4-4M5 19h14" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+                            </svg>
+                            Export
+                        </button>
+                    </div>
+                </div>
+
+                <div class="grid">
+                    <div class="preview-panel">
+                        <div class="preview-panel-head">
+                            <div class="preview-title">ตัวอย่างข้อมูล — ตาราง <span id="preview-table-name"></span></div>
+                            <div class="preview-count" id="preview-count"></div>
+                        </div>
+                        <div class="preview-table">
+                            <div id="preview-head" class="preview-row head"></div>
+                            <div id="preview-body"></div>
+                        </div>
+                    </div>
+
+                    <div class="side-panel">
+                        <div id="progress-panel" class="progress-card" hidden>
+                            <div class="progress-title">กำลังส่งออกข้อมูล…</div>
+                            <div id="step-rows" class="step-rows"></div>
+                        </div>
+
+                        <div id="success-banner" class="banner banner-success" hidden>
+                            <div class="banner-head">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                                    <path d="M5 13l4 4L19 7" stroke="#1f7a3f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
+                                </svg>
+                                <div class="banner-title-success">Export สำเร็จ</div>
+                                <button class="banner-dismiss success" data-dismiss="success">ปิด</button>
+                            </div>
+                            <div class="banner-detail-success" id="success-filename"></div>
+                        </div>
+
+                        <div id="error-banner" class="banner banner-error" hidden>
+                            <div class="banner-head">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                                    <path d="M12 8v5M12 16.5v.01M10.3 3.86L1.8 18a1.6 1.6 0 001.4 2.4h17.6a1.6 1.6 0 001.4-2.4L13.7 3.86a1.6 1.6 0 00-2.8 0z" stroke="#b3372f" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path>
+                                </svg>
+                                <div class="banner-title-error" id="error-title">เชื่อมต่อฐานข้อมูลไม่สำเร็จ</div>
+                                <button class="banner-dismiss error" data-dismiss="error">ปิด</button>
+                            </div>
+                            <div class="banner-detail-error">กรุณาลองใหม่อีกครั้ง หรือติดต่อผู้ดูแลระบบ</div>
+                        </div>
+
+                        <div class="history-head">
+                            <div class="history-title">ประวัติการ Export</div>
+                        </div>
+                        <div id="history-list" class="history-list"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="footer">Project101 · SQL to Excel Export System</div>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', path='js/app.js') }}"></script>
+</body>
+</html>
